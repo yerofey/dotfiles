@@ -12,6 +12,8 @@ alias now='date +"%d-%m-%Y %T"'
 alias nowz='date -u +"%Y-%m-%dT%H:%M:%SZ"' # ISO-8601
 alias nowdate='date +"%d-%m-%Y"'
 alias nowfull='date +%Y-%m-%dT%H:%M:%S%z'
+alias nowint='date -u +%s'
+alias nowintms='gdate -u +%s%3N'
 alias nowtime='date +"%T"'
 alias path='echo -e ${PATH//:/\\n}'
 
