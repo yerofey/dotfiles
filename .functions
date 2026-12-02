@@ -28,6 +28,275 @@ def() {
 	fi
 }
 
+# Amend the latest commit with staged changes.
+# Use --all or -a to include unstaged and untracked changes too.
+gadd() {
+  local include_all=0
+  local old_hash new_hash
+
+  case "$1" in
+    "")
+      ;;
+    -a|--all)
+      include_all=1
+      ;;
+    -h|--help)
+      echo "Usage: gadd [--all|-a]"
+      echo "  Amend the latest commit with staged changes."
+      echo "  --all, -a  Include unstaged and untracked changes."
+      return 0
+      ;;
+    *)
+      echo "Usage: gadd [--all|-a]"
+      return 1
+      ;;
+  esac
+
+  if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    echo "Error: Not inside a git repository."
+    return 1
+  fi
+
+  if ! git rev-parse --verify HEAD >/dev/null 2>&1; then
+    echo "Error: No commits yet in this repo."
+    return 1
+  fi
+
+  if [[ "$include_all" -eq 1 ]]; then
+    git add -A || return 1
+  fi
+
+  if git diff --cached --quiet; then
+    if [[ "$include_all" -eq 1 ]]; then
+      echo "Error: No changes to amend."
+    else
+      echo "Error: No staged changes to amend. Use gadd --all to include unstaged changes."
+    fi
+    return 1
+  fi
+
+  old_hash=$(git rev-parse --short HEAD)
+  git commit --amend --no-edit || return 1
+  new_hash=$(git rev-parse --short HEAD)
+
+  echo "Amended latest commit: $old_hash -> $new_hash"
+}
+
+# change the date for the latest commit
+gsetdate() {
+  local date_input=""
+  local branch old_hash new_hash
+  local commit_subject commit_author current_author_date current_committer_date
+  local reply
+  local force_flag=0
+  local auto_yes=0
+  local used_default_date=0
+  local -a date_parts
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --force)
+        force_flag=1
+        ;;
+      --yes|-y|--no-confirm)
+        auto_yes=1
+        ;;
+      -h|--help)
+        echo "Usage: gsetdate ['<date>'] [--yes] [--force]"
+        echo "Example: gsetdate '2026-04-03 14:30:00 +0200'"
+        echo "Example: gsetdate --yes"
+        return 0
+        ;;
+      *)
+        date_parts+=("$1")
+        ;;
+    esac
+    shift
+  done
+
+  date_input="${date_parts[*]}"
+
+  if [[ -z "$date_input" ]]; then
+    date_input=$(date +"%Y-%m-%d %H:%M:%S %z")
+    used_default_date=1
+  fi
+
+  if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    echo "Error: Not inside a git repository."
+    return 1
+  fi
+
+  if ! git rev-parse --verify HEAD >/dev/null 2>&1; then
+    echo "Error: No commits yet in this repo."
+    return 1
+  fi
+
+  branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
+
+  if [[ "$branch" == "HEAD" ]]; then
+    echo "Error: Detached HEAD. Check out a branch first."
+    return 1
+  fi
+
+  if [[ "$force_flag" -ne 1 ]]; then
+    case "$branch" in
+      main|master|develop|dev|sandbox|staging|production|release|trunk)
+        echo "Refusing to rewrite the latest commit on protected branch '$branch'."
+        echo "Switch to a feature branch or rerun with: gsetdate '$date_input' --force"
+        return 1
+        ;;
+    esac
+  fi
+
+  old_hash=$(git rev-parse --short HEAD)
+  commit_subject=$(git log -1 --format=%s)
+  commit_author=$(git log -1 --format=%an)
+  current_author_date=$(git log -1 --format=%aI)
+  current_committer_date=$(git log -1 --format=%cI)
+
+  echo "About to rewrite the latest commit on '$branch':"
+  echo "Commit:          $old_hash $commit_subject"
+  echo "Author:          $commit_author"
+  echo "Author date:     $current_author_date"
+  echo "Committer date:  $current_committer_date"
+  echo "New date:        $date_input"
+  if [[ "$used_default_date" -eq 1 ]]; then
+    echo "Date source:     current local time"
+  fi
+
+  if [[ "$auto_yes" -ne 1 ]]; then
+    printf "Continue? [y/N] "
+    read -r reply
+
+    case "$reply" in
+      y|Y|yes|YES)
+        ;;
+      *)
+        echo "Cancelled."
+        return 1
+        ;;
+    esac
+  fi
+
+  GIT_AUTHOR_DATE="$date_input" \
+  GIT_COMMITTER_DATE="$date_input" \
+  git commit --amend --no-edit --date="$date_input" || return 1
+
+  new_hash=$(git rev-parse --short HEAD)
+
+  echo "Updated latest commit on '$branch': $old_hash -> $new_hash"
+  echo "Author date:    $(git log -1 --format=%aI)"
+  echo "Committer date: $(git log -1 --format=%cI)"
+}
+
+# change the message for the latest commit
+gsetmsg() {
+  local new_message=""
+  local branch old_hash new_hash
+  local old_message commit_author current_author_date current_committer_date
+  local reply
+  local force_flag=0
+  local auto_yes=0
+  local -a message_parts
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --force)
+        force_flag=1
+        ;;
+      --yes|-y|--no-confirm)
+        auto_yes=1
+        ;;
+      -h|--help)
+        echo "Usage: gsetmsg ['<new message>'] [--yes] [--force]"
+        echo "Example: gsetmsg 'Fix invoice total rounding'"
+        echo "Example: gsetmsg"
+        return 0
+        ;;
+      *)
+        message_parts+=("$1")
+        ;;
+    esac
+    shift
+  done
+
+  new_message="${message_parts[*]}"
+
+  if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    echo "Error: Not inside a git repository."
+    return 1
+  fi
+
+  if ! git rev-parse --verify HEAD >/dev/null 2>&1; then
+    echo "Error: No commits yet in this repo."
+    return 1
+  fi
+
+  branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
+
+  if [[ "$branch" == "HEAD" ]]; then
+    echo "Error: Detached HEAD. Check out a branch first."
+    return 1
+  fi
+
+  if [[ "$force_flag" -ne 1 ]]; then
+    case "$branch" in
+      main|master|develop|dev|sandbox|staging|production|release|trunk)
+        echo "Refusing to rewrite the latest commit on protected branch '$branch'."
+        echo "Switch to a feature branch or rerun with: gsetmsg 'your new message' --force"
+        return 1
+        ;;
+    esac
+  fi
+
+  if [[ -z "$new_message" ]]; then
+    printf "New commit message: "
+    read -r new_message
+  fi
+
+  if [[ -z "$new_message" ]]; then
+    echo "Error: Commit message cannot be empty."
+    return 1
+  fi
+
+  old_hash=$(git rev-parse --short HEAD)
+  old_message=$(git log -1 --format=%s)
+  commit_author=$(git log -1 --format=%an)
+  current_author_date=$(git log -1 --format=%aI)
+  current_committer_date=$(git log -1 --format=%cI)
+
+  echo "About to rewrite the latest commit on '$branch':"
+  echo "Commit:          $old_hash"
+  echo "Author:          $commit_author"
+  echo "Author date:     $current_author_date"
+  echo "Committer date:  $current_committer_date"
+  echo "Old message:     $old_message"
+  echo "New message:     $new_message"
+
+  if [[ "$auto_yes" -ne 1 ]]; then
+    printf "Continue? [y/N] "
+    read -r reply
+
+    case "$reply" in
+      y|Y|yes|YES)
+        ;;
+      *)
+        echo "Cancelled."
+        return 1
+        ;;
+    esac
+  fi
+
+  GIT_AUTHOR_DATE="$current_author_date" \
+  GIT_COMMITTER_DATE="$current_committer_date" \
+  git commit --amend -m "$new_message" || return 1
+
+  new_hash=$(git rev-parse --short HEAD)
+
+  echo "Updated latest commit on '$branch': $old_hash -> $new_hash"
+  echo "Message:         $(git log -1 --format=%s)"
+}
+
 # Bumps the timestamp of the most recent Git commit by 1 second (author & committer dates) 
 # without changing the commit message or contents. Useful for re-triggering CI/CD
 gtouch() {
@@ -45,6 +314,23 @@ gtouch() {
   git commit --amend --no-edit --date="$new_ts +0000"
 
   echo "Touched commit timestamp → now $(git log -1 --format=%at)"
+}
+
+# Soft reset last N commits (default: 1)
+# Soft undo: git reset --soft HEAD~N (default N=1)
+gundo() {
+  local n=${1:-1}
+
+  # Basic validation
+  if ! [[ "$n" =~ ^[0-9]+$ ]] || [[ $n -eq 0 ]]; then
+    echo "Usage: gundo [number]"
+    echo "  Soft reset last N commits (keeps changes staged)"
+    echo "  Example: gundo     → undoes last commit"
+    echo "           gundo 3   → undoes last 3 commits"
+    return 1
+  fi
+
+  git reset --soft HEAD~${n}
 }
 
 # unalias ... for zsh
